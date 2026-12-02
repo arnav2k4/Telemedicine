@@ -101,64 +101,74 @@ class FeatureEngineer:
         
         return feature_vector
     
-    def build_training_matrices(self) -> Tuple[np.ndarray, np.ndarray, List[str], List[str]]:
+    def build_training_matrices(self, dataset_path: str = "dataset.csv",
+                                deduplicate: bool = False) -> Tuple[np.ndarray, np.ndarray, List[str], List[str]]:
         """
-        Build training matrices X and Y from disease-symptom mapping.
-        
+        Build training matrices X and y from the rows of dataset.csv.
+
+        Args:
+            dataset_path: Path to the raw dataset CSV
+            deduplicate: If True, keep only one copy of each identical (symptoms, disease) row
+
         Returns:
-            Tuple of (X, Y, vocab_list, diseases_list) where:
-            - X: (N x V) binary matrix where each row represents a disease's symptoms
-            - Y: (N x D) multi-hot matrix where each row has one 1 indicating the disease
+            Tuple of (X, y, vocab_list, diseases_list) where:
+            - X: (N x V) binary matrix where each row is one dataset row's symptoms
+            - y: (N,) array of disease indices (positions in diseases_list)
             - vocab_list: List of symptom vocabulary
             - diseases_list: List of disease names
-            
+
         Raises:
             ValueError: If no diseases or symptoms are found
         """
+        import pandas as pd
+        from data_prep import normalize_text, expand_synonyms
+
         print("Building training matrices...")
-        
+
         # Get diseases and symptoms lists
         diseases_list = list(self.disease_symptom_map.keys())
         vocab_list = self.symptom_vocab.copy()
-        
+
         # Sanity checks
         if len(diseases_list) == 0:
             raise ValueError("No diseases found in disease-symptom mapping")
         if len(vocab_list) == 0:
             raise ValueError("No symptoms found in vocabulary")
-        
-        N = len(diseases_list)  # Number of diseases
-        V = len(vocab_list)     # Vocabulary size
-        
-        # Initialize matrices
-        X = np.zeros((N, V), dtype=np.int8)  # Disease-symptom matrix
-        Y = np.zeros((N, N), dtype=np.int8)  # Disease labels (one-hot)
-        
-        # Build X matrix: each row represents a disease's symptoms
-        for disease_idx, disease in enumerate(diseases_list):
-            symptoms = self.disease_symptom_map[disease]
-            
-            # Set 1 for each symptom this disease has
-            for symptom in symptoms:
-                if symptom in self.symptom_to_idx:
-                    symptom_idx = self.symptom_to_idx[symptom]
-                    X[disease_idx, symptom_idx] = 1
-            
-            # Set corresponding label in Y matrix (one-hot encoding)
-            Y[disease_idx, disease_idx] = 1
-        
+
+        dataset_df = pd.read_csv(dataset_path)
+        symptom_cols = [col for col in dataset_df.columns if col.startswith('Symptom_')]
+
+        # Build one feature row and one label per dataset row
+        rows = []
+        labels = []
+        for _, row in dataset_df.iterrows():
+            disease = normalize_text(row['Disease'])
+            if disease not in self.disease_to_idx:
+                continue
+
+            symptoms = []
+            for col in symptom_cols:
+                symptoms.extend(expand_synonyms(row[col]))
+
+            rows.append(self.build_feature_vector(symptoms))
+            labels.append(self.disease_to_idx[disease])
+
+        X = np.array(rows, dtype=np.int8)
+        y = np.array(labels, dtype=np.int64)
+
         # Additional sanity checks
         if X.sum() == 0:
             raise ValueError("Training matrix X is empty - no symptom-disease relationships found")
-        
-        if Y.sum() != N:
-            raise ValueError(f"Label matrix Y should have exactly {N} ones, but has {Y.sum()}")
-        
-        print(f"✓ Built training matrices: X shape {X.shape}, Y shape {Y.shape}")
-        print(f"✓ X has {X.sum()} symptom-disease relationships")
-        print(f"✓ Y has {Y.sum()} disease labels")
-        
-        return X, Y, vocab_list, diseases_list
+
+        if deduplicate:
+            unique_rows = np.unique(np.column_stack([X, y]), axis=0)
+            X = unique_rows[:, :-1].astype(np.int8)
+            y = unique_rows[:, -1]
+
+        print(f"✓ Built training matrices: X shape {X.shape}, y shape {y.shape}")
+        print(f"✓ y covers {len(np.unique(y))} of {len(diseases_list)} diseases")
+
+        return X, y, vocab_list, diseases_list
     
     def save_meta_artifacts(self, vocab_list: List[str], diseases_list: List[str]) -> None:
         """
@@ -213,8 +223,7 @@ class FeatureEngineer:
                 "Y": list(Y.shape)
             },
             "sparsity": {
-                "X_density": float(X.sum() / X.size),
-                "Y_density": float(Y.sum() / Y.size)
+                "X_density": float(X.sum() / X.size)
             },
             "symptoms_per_disease": {
                 "mean": float(X.sum(axis=1).mean()),
@@ -261,18 +270,21 @@ def build_feature_vector(symptoms: List[str], artifacts_dir: str = "artifacts") 
     return engineer.build_feature_vector(symptoms)
 
 
-def build_training_matrices(artifacts_dir: str = "artifacts") -> Tuple[np.ndarray, np.ndarray, List[str], List[str]]:
+def build_training_matrices(artifacts_dir: str = "artifacts", dataset_path: str = "dataset.csv",
+                            deduplicate: bool = False) -> Tuple[np.ndarray, np.ndarray, List[str], List[str]]:
     """
     Convenience function to build training matrices.
-    
+
     Args:
         artifacts_dir: Directory containing JSON artifacts
-        
+        dataset_path: Path to the raw dataset CSV
+        deduplicate: If True, keep only one copy of each identical row
+
     Returns:
-        Tuple of (X, Y, vocab_list, diseases_list)
+        Tuple of (X, y, vocab_list, diseases_list)
     """
     engineer = create_feature_engineer(artifacts_dir)
-    return engineer.build_training_matrices()
+    return engineer.build_training_matrices(dataset_path, deduplicate)
 
 
 if __name__ == "__main__":
@@ -325,8 +337,7 @@ if __name__ == "__main__":
         stats = engineer.get_feature_stats(X, Y)
         print(f"\nMatrix Statistics:")
         print(f"X density: {stats['sparsity']['X_density']:.3f}")
-        print(f"Y density: {stats['sparsity']['Y_density']:.3f}")
-        print(f"Mean symptoms per disease: {stats['symptoms_per_disease']['mean']:.2f}")
+        print(f"Mean symptoms per row: {stats['symptoms_per_disease']['mean']:.2f}")
         print(f"Mean diseases per symptom: {stats['diseases_per_symptom']['mean']:.2f}")
         
         # Save meta artifacts

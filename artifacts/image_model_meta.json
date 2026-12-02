@@ -1,0 +1,20 @@
+{
+  "classes": [
+    "BA- cellulitis",
+    "BA-impetigo",
+    "FU-athlete-foot",
+    "FU-nail-fungus",
+    "FU-ringworm",
+    "PA-cutaneous-larva-migrans",
+    "VI-chickenpox",
+    "VI-shingles"
+  ],
+  "architecture": "MobileNetV2 (ImageNet pretrained, fine-tuned)",
+  "image_size": 224,
+  "train_images": 925,
+  "test_images": 234,
+  "training_metrics": {
+    "accuracy": 0.9700854700854701,
+    "macro_f1": 0.970381248238201
+  }
+}

@@ -13,10 +13,9 @@ from sklearn.model_selection import (
     cross_val_score, StratifiedKFold, RandomizedSearchCV
 )
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.multiclass import OneVsRestClassifier
 from sklearn.metrics import (
-    precision_score, recall_score, f1_score, 
-    hamming_loss, classification_report
+    precision_score, recall_score, f1_score,
+    accuracy_score, classification_report
 )
 from tabulate import tabulate
 from scipy.stats import randint
@@ -105,17 +104,14 @@ class ModelEvaluator:
         print(f"RUNNING {cv_folds}-FOLD CROSS-VALIDATION")
         print(f"{'='*60}")
         
-        # Load training data
+        # Load training data (unique rows only, so identical rows can't sit in both train and validation)
         print("Loading training matrices...")
-        X, Y, _, _ = build_training_matrices(str(self.artifacts_dir))
-        
-        print(f"Cross-validation data: X shape {X.shape}, Y shape {Y.shape}")
-        
+        X, y, _, _ = build_training_matrices(str(self.artifacts_dir), deduplicate=True)
+
+        print(f"Cross-validation data: X shape {X.shape}, y shape {y.shape}")
+
         # Create stratified k-fold for balanced splits
-        # Note: For multi-label data, we'll use regular KFold since StratifiedKFold
-        # doesn't work well with multi-label targets
-        from sklearn.model_selection import KFold
-        kfold = KFold(n_splits=cv_folds, shuffle=True, random_state=42)
+        kfold = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=42)
         
         # Store metrics for each fold
         fold_metrics = {
@@ -125,17 +121,17 @@ class ModelEvaluator:
             'precision_micro': [],
             'recall_micro': [],
             'f1_micro': [],
-            'hamming_loss': []
+            'accuracy': []
         }
         
         print(f"\nRunning {cv_folds}-fold cross-validation...")
         
-        for fold, (train_idx, val_idx) in enumerate(kfold.split(X), 1):
+        for fold, (train_idx, val_idx) in enumerate(kfold.split(X, y), 1):
             print(f"  Fold {fold}/{cv_folds}...")
             
             # Split data
             X_train_fold, X_val_fold = X[train_idx], X[val_idx]
-            Y_train_fold, Y_val_fold = Y[train_idx], Y[val_idx]
+            Y_train_fold, Y_val_fold = y[train_idx], y[val_idx]
             
             # Create and train model for this fold
             fold_model = self._create_model()
@@ -153,7 +149,7 @@ class ModelEvaluator:
             recall_micro = recall_score(Y_val_fold, Y_pred_fold, average='micro', zero_division=0)
             f1_micro = f1_score(Y_val_fold, Y_pred_fold, average='micro', zero_division=0)
             
-            hamming_loss_score = hamming_loss(Y_val_fold, Y_pred_fold)
+            accuracy = accuracy_score(Y_val_fold, Y_pred_fold)
             
             # Store metrics
             fold_metrics['precision_macro'].append(precision_macro)
@@ -162,7 +158,7 @@ class ModelEvaluator:
             fold_metrics['precision_micro'].append(precision_micro)
             fold_metrics['recall_micro'].append(recall_micro)
             fold_metrics['f1_micro'].append(f1_micro)
-            fold_metrics['hamming_loss'].append(hamming_loss_score)
+            fold_metrics['accuracy'].append(accuracy)
         
         # Compute average metrics
         avg_metrics = {}
@@ -176,20 +172,19 @@ class ModelEvaluator:
         
         return avg_metrics
     
-    def _create_model(self) -> OneVsRestClassifier:
+    def _create_model(self) -> RandomForestClassifier:
         """
         Create a model instance for cross-validation.
-        
+
         Returns:
-            Configured OneVsRestClassifier
+            Configured RandomForestClassifier
         """
-        base_classifier = RandomForestClassifier(
+        return RandomForestClassifier(
             n_estimators=200,
             class_weight='balanced',
             n_jobs=-1,
             random_state=42
         )
-        return OneVsRestClassifier(base_classifier)
     
     def _print_cv_summary_table(self, metrics: Dict[str, float]) -> None:
         """
@@ -208,7 +203,7 @@ class ModelEvaluator:
             ["Micro Precision", f"{metrics['precision_micro']:.4f}"],
             ["Micro Recall", f"{metrics['recall_micro']:.4f}"],
             ["Micro F1-Score", f"{metrics['f1_micro']:.4f}"],
-            ["Hamming Loss", f"{metrics['hamming_loss']:.4f}"]
+            ["Accuracy", f"{metrics['accuracy']:.4f}"]
         ]
         
         print(tabulate(table_data, headers=["Metric", "Average Score"], tablefmt="grid"))
@@ -229,26 +224,25 @@ class ModelEvaluator:
         
         # Load training data
         print("Loading training matrices...")
-        X, Y, _, _ = build_training_matrices(str(self.artifacts_dir))
-        
-        print(f"Tuning data: X shape {X.shape}, Y shape {Y.shape}")
-        
+        X, y, _, _ = build_training_matrices(str(self.artifacts_dir), deduplicate=True)
+
+        print(f"Tuning data: X shape {X.shape}, y shape {y.shape}")
+
         # Define parameter grid
         param_distributions = {
-            'estimator__n_estimators': [100, 200, 400],
-            'estimator__max_depth': [None, 10, 20]
+            'n_estimators': [100, 200, 400],
+            'max_depth': [None, 10, 20]
         }
-        
+
         print(f"Parameter grid: {param_distributions}")
         print(f"Number of iterations: {n_iter}")
-        
+
         # Create base model
-        base_classifier = RandomForestClassifier(
+        model = RandomForestClassifier(
             class_weight='balanced',
             n_jobs=-1,
             random_state=42
         )
-        model = OneVsRestClassifier(base_classifier)
         
         # Create randomized search
         random_search = RandomizedSearchCV(
@@ -263,7 +257,7 @@ class ModelEvaluator:
         )
         
         print(f"\nRunning randomized search...")
-        random_search.fit(X, Y)
+        random_search.fit(X, y)
         
         # Extract results
         best_params = random_search.best_params_
@@ -330,9 +324,9 @@ class ModelEvaluator:
         
         # Load training data
         print("Loading training matrices...")
-        X, Y, _, _ = build_training_matrices(str(self.artifacts_dir))
-        
-        print(f"Analysis data: X shape {X.shape}, Y shape {Y.shape}")
+        X, y, _, _ = build_training_matrices(str(self.artifacts_dir), deduplicate=True)
+
+        print(f"Analysis data: X shape {X.shape}, y shape {y.shape}")
         
         # Get prediction probabilities for all diseases
         print("Computing prediction probabilities...")
@@ -343,14 +337,11 @@ class ModelEvaluator:
         print(f"\nAnalyzing confusion patterns for each disease...")
         
         for disease_idx, disease in enumerate(self.diseases):
-            # Get true labels for this disease
-            true_labels = Y[:, disease_idx]
-            
             # Get prediction probabilities for this disease
             pred_proba = Y_proba[:, disease_idx]
-            
+
             # Find cases where this disease was NOT the true label
-            wrong_cases = np.where(true_labels == 0)[0]
+            wrong_cases = np.where(y != disease_idx)[0]
             
             if len(wrong_cases) == 0:
                 confusion_patterns[disease] = []
@@ -369,7 +360,7 @@ class ModelEvaluator:
                 
                 # Find the disease with highest probability (excluding the true disease)
                 # Get true disease for this case
-                true_disease_idx = np.argmax(Y[wrong_case_idx])
+                true_disease_idx = y[wrong_case_idx]
                 
                 # Get probabilities excluding the true disease
                 other_proba = np.copy(case_proba)
@@ -500,7 +491,7 @@ if __name__ == "__main__":
         print("-" * 30)
         print(f"Best CV F1-Score: {results['hyperparameter_tuning']['best_score']:.4f}")
         print(f"Best Parameters: {results['hyperparameter_tuning']['best_params']}")
-        print(f"Average CV Hamming Loss: {results['cross_validation']['hamming_loss']:.4f}")
+        print(f"Average CV Accuracy: {results['cross_validation']['accuracy']:.4f}")
         
     except Exception as e:
         print(f"❌ Error during evaluation: {str(e)}")

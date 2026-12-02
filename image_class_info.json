@@ -1,0 +1,39 @@
+{
+  "BA- cellulitis": {
+    "disease": "cellulitis",
+    "cause": "Bacterial infection of the deeper skin layers (usually Streptococcus or Staphylococcus)"
+  },
+  "BA-impetigo": {
+    "disease": "impetigo",
+    "cause": "Bacterial infection of the skin surface (Staphylococcus aureus or Streptococcus)",
+    "precautions_from": "impetigo"
+  },
+  "FU-athlete-foot": {
+    "disease": "athlete's foot",
+    "cause": "Fungal infection of the skin of the feet (dermatophyte fungi)",
+    "precautions_from": "fungal infection"
+  },
+  "FU-nail-fungus": {
+    "disease": "nail fungus",
+    "cause": "Fungal infection of the nail (dermatophyte fungi)",
+    "precautions_from": "fungal infection"
+  },
+  "FU-ringworm": {
+    "disease": "ringworm",
+    "cause": "Fungal infection of the skin (dermatophyte fungi)",
+    "precautions_from": "fungal infection"
+  },
+  "PA-cutaneous-larva-migrans": {
+    "disease": "cutaneous larva migrans",
+    "cause": "Parasitic infection: hookworm larvae burrowing under the skin"
+  },
+  "VI-chickenpox": {
+    "disease": "chicken pox",
+    "cause": "Viral infection (varicella-zoster virus)",
+    "precautions_from": "chicken pox"
+  },
+  "VI-shingles": {
+    "disease": "shingles",
+    "cause": "Viral infection: reactivation of the varicella-zoster virus"
+  }
+}

@@ -11,10 +11,9 @@ from pathlib import Path
 from typing import List, Tuple, Dict, Any
 from sklearn.model_selection import train_test_split
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.multiclass import OneVsRestClassifier
 from sklearn.metrics import (
-    precision_score, recall_score, f1_score, 
-    hamming_loss, classification_report
+    precision_score, recall_score, f1_score,
+    accuracy_score, classification_report
 )
 from tabulate import tabulate
 
@@ -64,25 +63,22 @@ class SymptomPredictor:
         with open(self.meta_path, 'r', encoding='utf-8') as f:
             return json.load(f)
     
-    def _create_model(self) -> OneVsRestClassifier:
+    def _create_model(self) -> RandomForestClassifier:
         """
-        Create the ML model pipeline.
-        
+        Create the ML model.
+
         Returns:
-            Configured OneVsRestClassifier with RandomForestClassifier
+            Configured RandomForestClassifier
         """
-        # Base classifier with balanced class weights and parallel processing
-        base_classifier = RandomForestClassifier(
+        # Multi-class classifier with balanced class weights and parallel processing
+        model = RandomForestClassifier(
             n_estimators=200,
             class_weight='balanced',
             n_jobs=-1,
             random_state=42
         )
-        
-        # Wrap in OneVsRest for multi-label classification
-        model = OneVsRestClassifier(base_classifier)
-        
-        print("✓ Created OneVsRestClassifier with RandomForestClassifier")
+
+        print("✓ Created RandomForestClassifier")
         return model
     
     def train_model(self) -> Dict[str, Any]:
@@ -98,40 +94,48 @@ class SymptomPredictor:
         
         # Load training data
         print("Loading training matrices...")
-        X, Y, vocab_list, diseases_list = build_training_matrices(str(self.artifacts_dir))
-        
+        X, y, vocab_list, diseases_list = build_training_matrices(str(self.artifacts_dir))
+
+        # Identical rows would leak between train and test, so evaluate on unique rows
+        X_unique, y_unique, _, _ = build_training_matrices(str(self.artifacts_dir), deduplicate=True)
+
         # Store feature engineer for later use
         from feature_engineer import create_feature_engineer
         self.feature_engineer = create_feature_engineer(str(self.artifacts_dir))
-        
-        print(f"Training data: X shape {X.shape}, Y shape {Y.shape}")
-        
-        # Split data into train/test sets (80/20 split with fixed seed)
+
+        print(f"Training data: X shape {X.shape}, y shape {y.shape}")
+        print(f"Unique rows used for evaluation: {X_unique.shape[0]}")
+
+        # Split unique rows into train/test sets (80/20 stratified split with fixed seed)
         print("Splitting data into train/test sets (80/20)...")
-        X_train, X_test, Y_train, Y_test = train_test_split(
-            X, Y, test_size=0.2, random_state=42, stratify=None
+        X_train, X_test, y_train, y_test = train_test_split(
+            X_unique, y_unique, test_size=0.2, random_state=42, stratify=y_unique
         )
-        
-        print(f"Train set: X_train {X_train.shape}, Y_train {Y_train.shape}")
-        print(f"Test set: X_test {X_test.shape}, Y_test {Y_test.shape}")
-        
+
+        print(f"Train set: X_train {X_train.shape}, y_train {y_train.shape}")
+        print(f"Test set: X_test {X_test.shape}, y_test {y_test.shape}")
+
         # Create and train model
         print("\nTraining model...")
         self.model = self._create_model()
-        
+
         # Train the model
-        self.model.fit(X_train, Y_train)
+        self.model.fit(X_train, y_train)
         print("✓ Model training completed")
-        
+
         # Make predictions on test set
         print("Making predictions on test set...")
-        Y_pred = self.model.predict(X_test)
-        Y_pred_proba = self.model.predict_proba(X_test)
-        
+        y_pred = self.model.predict(X_test)
+        y_pred_proba = self.model.predict_proba(X_test)
+
         # Compute evaluation metrics
         print("Computing evaluation metrics...")
-        metrics = self._compute_metrics(Y_test, Y_pred, Y_pred_proba)
-        
+        metrics = self._compute_metrics(y_test, y_pred, y_pred_proba)
+
+        # Refit on the full dataset so the saved model has seen every row
+        print("Refitting model on full dataset...")
+        self.model.fit(X, y)
+
         # Save trained model
         self._save_model()
         
@@ -153,19 +157,20 @@ class SymptomPredictor:
             Dictionary containing all computed metrics
         """
         # Overall metrics
-        hamming_loss_score = hamming_loss(Y_true, Y_pred)
-        macro_f1 = f1_score(Y_true, Y_pred, average='macro', zero_division=0)
-        micro_f1 = f1_score(Y_true, Y_pred, average='micro', zero_division=0)
-        
+        labels = list(range(len(self.diseases)))
+        accuracy = accuracy_score(Y_true, Y_pred)
+        macro_f1 = f1_score(Y_true, Y_pred, labels=labels, average='macro', zero_division=0)
+        micro_f1 = f1_score(Y_true, Y_pred, labels=labels, average='micro', zero_division=0)
+
         # Per-disease metrics
-        precision_per_disease = precision_score(Y_true, Y_pred, average=None, zero_division=0)
-        recall_per_disease = recall_score(Y_true, Y_pred, average=None, zero_division=0)
-        f1_per_disease = f1_score(Y_true, Y_pred, average=None, zero_division=0)
-        
+        precision_per_disease = precision_score(Y_true, Y_pred, labels=labels, average=None, zero_division=0)
+        recall_per_disease = recall_score(Y_true, Y_pred, labels=labels, average=None, zero_division=0)
+        f1_per_disease = f1_score(Y_true, Y_pred, labels=labels, average=None, zero_division=0)
+
         # Create metrics summary
         metrics = {
             "overall": {
-                "hamming_loss": float(hamming_loss_score),
+                "accuracy": float(accuracy),
                 "macro_f1": float(macro_f1),
                 "micro_f1": float(micro_f1)
             },
@@ -194,7 +199,7 @@ class SymptomPredictor:
         
         # Overall metrics
         overall = metrics["overall"]
-        print(f"Hamming Loss: {overall['hamming_loss']:.4f}")
+        print(f"Accuracy: {overall['accuracy']:.4f}")
         print(f"Macro F1-Score: {overall['macro_f1']:.4f}")
         print(f"Micro F1-Score: {overall['micro_f1']:.4f}")
         
@@ -268,7 +273,7 @@ class SymptomPredictor:
             "version": "v1",
             "best_params": "RandomForestClassifier(n_estimators=200, class_weight='balanced')",
             "training_metrics": {
-                "hamming_loss": metrics["overall"]["hamming_loss"],
+                "accuracy": metrics["overall"]["accuracy"],
                 "macro_f1": metrics["overall"]["macro_f1"],
                 "micro_f1": metrics["overall"]["micro_f1"]
             }

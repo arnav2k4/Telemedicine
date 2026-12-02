@@ -38,6 +38,7 @@ from symptom_extractor import extract_symptoms
 from feature_engineer import build_feature_vector
 from stt_tts import speech_to_text_cloud, speech_to_text_local, text_to_speech_cloud, text_to_speech_local
 from disease_matcher import DiseaseMatcher
+from image_model import ImageDiseasePredictor
 
 # Configuration flags
 USE_SCORER_ONLY = False  # Set to True to use only rule-based scoring, False for ensemble
@@ -50,12 +51,18 @@ class PredictRequest(BaseModel):
     mode: str = Field(..., description="Output mode: 'text' or 'voice'")
 
 
+class ImagePredictRequest(BaseModel):
+    image_base64: str = Field(..., description="Base64-encoded JPG/PNG image of the visible symptom")
+    language: str = Field("en", description="Language code: 'en', 'hi', or 'pa'")
+
+
 class DiseasePrediction(BaseModel):
     disease: str
     prob: float
     severity: str
     precautions: List[str]
     symptom_descriptions: Dict[str, str]
+    cause: Optional[str] = None
 
 
 class PredictResponse(BaseModel):
@@ -77,6 +84,7 @@ symptom_severity = None
 disease_precautions = None
 symptom_descriptions = None
 disease_matcher = None
+image_predictor = None  # Loaded on first image request
 
 
 def load_artifacts():
@@ -305,6 +313,7 @@ async def root():
         "version": "1.0.0",
         "endpoints": {
             "predict": "/predict",
+            "predict_image": "/predict-image",
             "docs": "/docs",
             "health": "/health"
         }
@@ -459,9 +468,10 @@ async def predict(request: PredictRequest):
         # Step 5: Create disease predictions
         threshold = meta_data.get('threshold', 0.3)
         disease_predictions = []
-        
+        top_indices = set(np.argsort(final_probs)[-3:].tolist())
+
         for i, (disease, prob) in enumerate(zip(diseases, final_probs)):
-            if prob >= threshold or i < 3:  # Always include top 3, others above threshold
+            if prob >= threshold or i in top_indices:  # Always include top 3, others above threshold
                 # Get precautions for this disease
                 precautions = disease_precautions.get(disease, [])
                 
@@ -592,6 +602,95 @@ async def predict(request: PredictRequest):
         raise
     except Exception as e:
         print(f"Prediction error: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.post("/predict-image", response_model=PredictResponse)
+async def predict_image(request: ImagePredictRequest):
+    """
+    Image prediction endpoint: takes a photo of a visible symptom and returns
+    the most likely diseases with their probable cause.
+    
+    Args:
+        request: Image prediction request with base64 image and language
+        
+    Returns:
+        Prediction response in the same format as /predict
+    """
+    global image_predictor
+    
+    try:
+        if request.language not in ['en', 'hi', 'pa']:
+            raise HTTPException(status_code=400, detail="language must be 'en', 'hi', or 'pa'")
+        
+        # Decode the image (accepts plain base64 or a "data:image/...;base64," URL)
+        try:
+            image_bytes = base64.b64decode(request.image_base64.split(",")[-1])
+        except Exception:
+            raise HTTPException(status_code=400, detail="image_base64 is not valid base64")
+        
+        # Load the image model on first use
+        if image_predictor is None:
+            predictor = ImageDiseasePredictor(str(Path("artifacts")))
+            if not predictor.is_trained():
+                raise HTTPException(
+                    status_code=503,
+                    detail="Image model is not trained yet. Run: python image_model.py train DATASET_FOLDER"
+                )
+            try:
+                predictor.load_model()
+            except ImportError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Image libraries are not installed. Run: pip install -r requirements-image.txt"
+                )
+            image_predictor = predictor
+        
+        try:
+            image_results = image_predictor.predict_from_image(image_bytes)
+        except OSError:
+            raise HTTPException(status_code=400, detail="Could not read the image. Please upload a JPG or PNG file.")
+        
+        print(f"🖼️ Image predictions: {', '.join(r['disease'] + ':' + format(r['prob'], '.3f') for r in image_results)}")
+        
+        disease_predictions = []
+        for result in image_results:
+            # Reuse precautions from the symptom dataset where the disease exists there
+            precautions_key = result["precautions_from"] or result["disease"].lower()
+            disease_predictions.append(DiseasePrediction(
+                disease=result["disease"],
+                prob=result["prob"],
+                severity="",  # Severity is derived from symptoms, which an image does not provide
+                precautions=disease_precautions.get(precautions_key, []),
+                symptom_descriptions={},
+                cause=result["cause"]
+            ))
+        
+        top = disease_predictions[0]
+        display_text = f"Based on the image, the most likely condition is {top.disease} (probability: {top.prob:.1%})."
+        if top.cause:
+            display_text += f" Probable cause: {top.cause}."
+        
+        if request.language != 'en':
+            try:
+                display_text = translate_from_english(display_text, request.language)
+            except Exception as e:
+                print(f"⚠️ Translation failed, returning English: {e}")
+        
+        return PredictResponse(
+            input_text="[image]",
+            input_text_user_lang="[image]",
+            symptoms=[],
+            predictions=disease_predictions,
+            language=request.language,
+            display_text=display_text,
+            tts_audio_base64=None
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Image prediction error: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 

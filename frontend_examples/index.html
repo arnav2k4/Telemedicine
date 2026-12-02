@@ -107,6 +107,22 @@
             min-height: 100px;
         }
 
+        input[type="file"] {
+            width: 100%;
+            padding: 12px;
+            border: 2px dashed #e1e5e9;
+            border-radius: 10px;
+            font-size: 16px;
+        }
+
+        .image-preview {
+            display: none;
+            max-width: 100%;
+            max-height: 300px;
+            margin: 15px auto 0;
+            border-radius: 10px;
+        }
+
         .button-group {
             display: flex;
             gap: 10px;
@@ -202,6 +218,18 @@
             display: block;
         }
 
+        .detected-disease {
+            background: #667eea;
+            color: white;
+            padding: 20px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            text-align: center;
+            font-size: 1.8em;
+            font-weight: bold;
+            text-transform: capitalize;
+        }
+
         .result-item {
             background: white;
             padding: 15px;
@@ -234,6 +262,11 @@
         .severity-medium { background: #fff3cd; color: #856404; }
         .severity-high { background: #f8d7da; color: #721c24; }
         .severity-critical { background: #f5c6cb; color: #721c24; }
+
+        .cause {
+            margin-top: 10px;
+            color: #555;
+        }
 
         .precautions {
             margin-top: 10px;
@@ -322,16 +355,24 @@
                 <div class="mode-toggle">
                     <button type="button" id="textMode" class="active">📝 Text</button>
                     <button type="button" id="voiceMode">🎤 Voice</button>
-                </div>
+                    <button type="button" id="imageMode">🖼️ Image</button>
+</div>
             </div>
 
             <!-- Voice Status -->
             <div id="voiceStatus" class="voice-status" style="display: none;"></div>
 
             <!-- Text Input -->
-            <div class="form-group">
+            <div class="form-group" id="textInputGroup">
                 <label for="symptomsInput">Describe your symptoms</label>
                 <textarea id="symptomsInput" name="symptoms" placeholder="Enter your symptoms here... (e.g., I have a fever and headache)"></textarea>
+            </div>
+
+            <!-- Image Input -->
+            <div class="form-group" id="imageInputGroup" style="display: none;">
+                <label for="imageInput">Upload a photo of the visible symptom</label>
+                <input type="file" id="imageInput" name="image" accept="image/*">
+                <img id="imagePreview" class="image-preview" alt="Selected image preview">
             </div>
 
             <!-- Action Buttons -->
@@ -395,7 +436,11 @@
             // Set up mode toggles
             document.getElementById('textMode').addEventListener('click', () => switchMode('text'));
             document.getElementById('voiceMode').addEventListener('click', () => switchMode('voice'));
-            
+            document.getElementById('imageMode').addEventListener('click', () => switchMode('image'));
+
+            // Set up image preview
+            document.getElementById('imageInput').addEventListener('change', showImagePreview);
+
             // Set up voice recording buttons
             document.getElementById('recordBtn').addEventListener('click', startVoiceRecording);
             document.getElementById('stopBtn').addEventListener('click', stopVoiceRecording);
@@ -471,17 +516,23 @@
         }
 
         /**
-         * Switch between text and voice input modes
-         * @param {string} mode - 'text' or 'voice'
-         */
+         * Switch between text, voice and image input modes
+         * @param {string} mode - 'text', 'voice' or 'image'
+*/
         function switchMode(mode) {
             currentMode = mode;
             
             // Update button states
             document.getElementById('textMode').classList.toggle('active', mode === 'text');
             document.getElementById('voiceMode').classList.toggle('active', mode === 'voice');
-            
-            // Show/hide voice controls
+            document.getElementById('imageMode').classList.toggle('active', mode === 'image');
+
+            // Show the text box for text/voice, the file picker for image
+            document.getElementById('textInputGroup').style.display = mode === 'image' ? 'none' : 'block';
+            document.getElementById('imageInputGroup').style.display = mode === 'image' ? 'block' : 'none';
+            document.getElementById('ttsControls').style.display = 'none';
+
+// Show/hide voice controls
             const recordBtn = document.getElementById('recordBtn');
             const stopBtn = document.getElementById('stopBtn');
             const voiceStatus = document.getElementById('voiceStatus');
@@ -583,17 +634,38 @@
         }
 
         /**
+         * Show a preview of the image the user selected
+         */
+        function showImagePreview() {
+            const file = document.getElementById('imageInput').files[0];
+            const preview = document.getElementById('imagePreview');
+
+            if (!file) {
+                preview.style.display = 'none';
+                return;
+            }
+
+            preview.src = URL.createObjectURL(file);
+            preview.style.display = 'block';
+        }
+
+        /**
          * Handle form submission for symptom analysis
-         * @param {Event} event - Form submit event
+* @param {Event} event - Form submit event
          */
         async function handleFormSubmit(event) {
             event.preventDefault();
-            
+
             const symptomsText = document.getElementById('symptomsInput').value.trim();
             const language = document.getElementById('language').value;
-            
+
+            if (currentMode === 'image') {
+                await handleImageSubmit(language);
+                return;
+            }
+
             if (!symptomsText) {
-                alert('Please enter your symptoms');
+alert('Please enter your symptoms');
                 return;
             }
             
@@ -623,8 +695,70 @@
         }
 
         /**
+         * Handle submission of an image for analysis
+         * @param {string} language - Language code
+         */
+        async function handleImageSubmit(language) {
+            const file = document.getElementById('imageInput').files[0];
+
+            if (!file) {
+                alert('Please choose an image');
+                return;
+            }
+
+            showLoading(true);
+            hideResults();
+
+            try {
+                displayResults(await callImageAPI(file, language));
+            } catch (error) {
+                console.error('Error analyzing image:', error);
+                showError(error.message);
+            } finally {
+                showLoading(false);
+            }
+        }
+
+        /**
+         * Call the API for image analysis
+         * @param {File} file - Image chosen by the user
+         * @param {string} language - Language code
+         * @returns {Object} API response
+         */
+        async function callImageAPI(file, language) {
+            if (!apiPort) {
+                throw new Error('Image analysis needs the API server, which is not running.');
+            }
+
+            // Read the file as a base64 data URL
+            const imageBase64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error('Could not read the image file.'));
+                reader.readAsDataURL(file);
+            });
+
+            console.log(`🖼️ Sending image to API on port ${apiPort}:`, file.name);
+
+            const response = await fetch(`http://localhost:${apiPort}/predict-image`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ image_base64: imageBase64, language: language })
+            });
+
+            if (!response.ok) {
+                const errorBody = await response.json().catch(() => ({}));
+                throw new Error(errorBody.detail || `HTTP error! status: ${response.status}`);
+            }
+
+            return await response.json();
+        }
+
+        /**
          * Call the cloud API for symptom analysis
-         * @param {string} symptomsText - User's symptom description
+* @param {string} symptomsText - User's symptom description
          * @param {string} language - Language code
          * @returns {Object} API response
          */
@@ -713,7 +847,19 @@
             
             const resultsContent = document.getElementById('resultsContent');
             resultsContent.innerHTML = '';
-            
+
+            // Predictions to show (use translated version if available)
+            const predictionsToShow = response.predictions_translated || response.predictions;
+
+            // Display only the name of the top predicted disease in its own box
+            if (predictionsToShow && predictionsToShow.length > 0) {
+                const detectedDiv = document.createElement('div');
+                detectedDiv.id = 'detectedDisease';
+                detectedDiv.className = 'detected-disease';
+                detectedDiv.textContent = predictionsToShow[0].disease;
+                resultsContent.appendChild(detectedDiv);
+            }
+
             // Display symptoms found
             if (response.symptoms && response.symptoms.length > 0) {
                 const symptomsDiv = document.createElement('div');
@@ -724,8 +870,7 @@
                 resultsContent.appendChild(symptomsDiv);
             }
             
-            // Display predictions (use translated version if available)
-            const predictionsToShow = response.predictions_translated || response.predictions;
+            // Display predictions
             if (predictionsToShow && predictionsToShow.length > 0) {
                 const predictionsDiv = document.createElement('div');
                 predictionsDiv.innerHTML = '<h3>📊 Disease Predictions:</h3>';
@@ -735,14 +880,22 @@
                     predictionDiv.className = 'result-item';
                     
                     const severityClass = `severity-${prediction.severity.toLowerCase()}`;
-                    
+                    const severityBadge = prediction.severity
+                        ? `<span class="severity ${severityClass}">${prediction.severity}</span>`
+                        : '';
+
                     predictionDiv.innerHTML = `
                         <h3>${index + 1}. ${prediction.disease}</h3>
                         <div>
                             <span class="probability">${(prediction.prob * 100).toFixed(1)}%</span>
-                            <span class="severity ${severityClass}">${prediction.severity}</span>
+                            ${severityBadge}
                         </div>
-                        ${prediction.precautions.length > 0 ? `
+                        ${prediction.cause ? `
+                            <div class="cause">
+                                <strong>Probable cause:</strong> ${prediction.cause}
+                            </div>
+                        ` : ''}
+${prediction.precautions.length > 0 ? `
                             <div class="precautions">
                                 <strong>Precautions:</strong>
                                 <ul>

@@ -164,8 +164,11 @@ class DiseaseMatcher:
         Returns:
             Final ensemble probabilities
         """
-        if not model_probabilities or not scorer_probs:
-            return model_probabilities or scorer_probs
+        # len() checks, because model probabilities arrive as a numpy array
+        if len(model_probabilities) == 0:
+            return scorer_probs
+        if len(scorer_probs) == 0:
+            return model_probabilities
         
         # Ensure same length
         min_len = min(len(model_probabilities), len(scorer_probs))

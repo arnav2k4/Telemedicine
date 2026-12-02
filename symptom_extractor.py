@@ -17,6 +17,28 @@ class SymptomExtractor:
     Supports both exact matching and fuzzy matching for typo tolerance.
     """
     
+    # Everyday wordings that are not in the vocabulary, mapped to the vocabulary symptom they mean
+    PHRASE_ALIASES = {
+        "fever": "high_fever",
+        "sore throat": "throat_irritation",
+        "shortness of breath": "breathlessness",
+        "short of breath": "breathlessness",
+        "difficulty breathing": "breathlessness",
+        "sneezing": "continuous_sneezing",
+        "rash": "skin_rash",
+        "itchy": "itching",
+        "tired": "fatigue",
+        "dizzy": "dizziness",
+        "stomach ache": "stomach_pain",
+        "body pain": "muscle_pain",
+        "body ache": "muscle_pain",
+        "loose motions": "diarrhoea",
+        "throwing up": "vomiting",
+    }
+    
+    # Placeholder left in the text where a phrase has already been matched
+    MATCHED_MARKER = " | "
+    
     def __init__(self, vocab_path: str = "artifacts/symptom_vocab.json"):
         """
         Initialize the symptom extractor with vocabulary.
@@ -27,6 +49,17 @@ class SymptomExtractor:
         self.vocab_path = Path(vocab_path)
         self.symptom_vocab = self._load_vocabulary()
         self.fuzzy_threshold = 85  # Minimum similarity ratio for fuzzy matching
+        
+        # Vocabulary entries use underscores ("skin_rash"); people type spaces ("skin rash")
+        self.symptom_phrases = {symptom: self._normalize_text(symptom) for symptom in self.symptom_vocab}
+        
+        # All phrases to look for, longest first, each paired with its canonical symptom
+        phrase_to_symptom = {
+            phrase: symptom for phrase, symptom in self.PHRASE_ALIASES.items()
+            if symptom in self.symptom_phrases
+        }
+        phrase_to_symptom.update({phrase: symptom for symptom, phrase in self.symptom_phrases.items() if phrase})
+        self.match_phrases = sorted(phrase_to_symptom.items(), key=lambda item: len(item[0]), reverse=True)
         
     def _load_vocabulary(self) -> List[str]:
         """
@@ -76,6 +109,7 @@ class SymptomExtractor:
         
         # Remove punctuation except hyphens that are inside words
         # Keep hyphens that are surrounded by word characters
+        normalized = normalized.replace('_', ' ')  # Treat "skin_rash" and "skin rash" the same
         normalized = re.sub(r'(?<!\w)-(?!\w)', ' ', normalized)  # Remove standalone hyphens
         normalized = re.sub(r'[^\w\s-]', ' ', normalized)  # Remove other punctuation
         
@@ -84,35 +118,36 @@ class SymptomExtractor:
         
         return normalized.strip()
     
-    def _exact_match_symptoms(self, normalized_text: str) -> Set[str]:
+    def _exact_match_symptoms(self, normalized_text: str) -> Tuple[Set[str], str]:
         """
         Find exact matches for symptoms in the text using word boundaries.
+        Longer phrases are matched first and removed from the text, so that
+        "mild fever" is not also counted as plain "fever".
         
         Args:
             normalized_text: Normalized input text
             
         Returns:
-            Set of matched canonical symptom strings
+            Tuple of (matched canonical symptom strings, text with matched phrases removed)
         """
         matched_symptoms = set()
+        remaining_text = normalized_text
         
-        for symptom in self.symptom_vocab:
-            # Create regex pattern with word boundaries for multi-word symptoms
-            # Escape special regex characters in the symptom
-            escaped_symptom = re.escape(symptom)
-            pattern = r'\b' + escaped_symptom + r'\b'
+        for phrase, symptom in self.match_phrases:
+            pattern = r'\b' + re.escape(phrase) + r'\b'
             
-            if re.search(pattern, normalized_text):
+            if re.search(pattern, remaining_text):
                 matched_symptoms.add(symptom)
+                remaining_text = re.sub(pattern, self.MATCHED_MARKER, remaining_text)
         
-        return matched_symptoms
+        return matched_symptoms, remaining_text
     
     def _fuzzy_match_symptoms(self, normalized_text: str, exclude_exact: Set[str]) -> Set[str]:
         """
         Find fuzzy matches for symptoms not found by exact matching.
         
         Args:
-            normalized_text: Normalized input text
+            normalized_text: Normalized input text (with exact matches already removed)
             exclude_exact: Set of symptoms already found by exact matching
             
         Returns:
@@ -120,26 +155,33 @@ class SymptomExtractor:
         """
         matched_symptoms = set()
         
-        # Split text into words for fuzzy matching
-        words = normalized_text.split()
+        # Only consider symptoms not already matched exactly, grouped by number of words
+        remaining_by_length = {}
+        for symptom, phrase in self.symptom_phrases.items():
+            if symptom not in exclude_exact:
+                remaining_by_length.setdefault(len(phrase.split()), {})[phrase] = symptom
         
-        # Only consider symptoms not already matched exactly
-        remaining_symptoms = [s for s in self.symptom_vocab if s not in exclude_exact]
-        
-        for word in words:
-            if len(word) < 3:  # Skip very short words
-                continue
-                
-            # Find best fuzzy match for this word
-            best_match = process.extractOne(
-                word, 
-                remaining_symptoms, 
-                scorer=fuzz.ratio,
-                score_cutoff=self.fuzzy_threshold
-            )
+        # Compare each run of words with symptoms of the same length,
+        # without joining words across a phrase that was already matched
+        for segment in normalized_text.split(self.MATCHED_MARKER):
+            words = segment.split()
             
-            if best_match:
-                matched_symptoms.add(best_match[0])
+            for size, candidates in remaining_by_length.items():
+                for start in range(len(words) - size + 1):
+                    chunk = ' '.join(words[start:start + size])
+                    if len(chunk) < 3:  # Skip very short words
+                        continue
+                    
+                    # Find best fuzzy match for this chunk
+                    best_match = process.extractOne(
+                        chunk, 
+                        list(candidates.keys()), 
+                        scorer=fuzz.ratio,
+                        score_cutoff=self.fuzzy_threshold
+                    )
+                    
+                    if best_match:
+                        matched_symptoms.add(candidates[best_match[0]])
         
         return matched_symptoms
     
@@ -163,10 +205,10 @@ class SymptomExtractor:
             return []
         
         # First try exact matching
-        exact_matches = self._exact_match_symptoms(normalized_text)
+        exact_matches, remaining_text = self._exact_match_symptoms(normalized_text)
         
-        # Then try fuzzy matching for remaining symptoms
-        fuzzy_matches = self._fuzzy_match_symptoms(normalized_text, exact_matches)
+        # Then try fuzzy matching on the text that exact matching did not use
+        fuzzy_matches = self._fuzzy_match_symptoms(remaining_text, exact_matches)
         
         # Combine and deduplicate results
         all_matches = exact_matches.union(fuzzy_matches)

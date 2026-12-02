@@ -9,11 +9,11 @@ echo ========================================
 echo.
 
 REM Check if virtual environment exists
-if not exist ".venv" (
+if not exist "venv" (
     echo ERROR: Virtual environment not found!
     echo Please create a virtual environment first:
-    echo   python -m venv .venv
-    echo   .venv\Scripts\activate
+    echo   python -m venv venv
+    echo   venv\Scripts\activate
     echo   pip install -r requirements.txt
     echo.
     pause
@@ -21,7 +21,7 @@ if not exist ".venv" (
 )
 
 echo [1/4] Activating virtual environment...
-call .venv\Scripts\activate.bat
+call venv\Scripts\activate.bat
 if errorlevel 1 (
     echo ERROR: Failed to activate virtual environment
     pause
