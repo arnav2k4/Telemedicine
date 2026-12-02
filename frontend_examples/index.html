@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Symptoms Checker</title>
+    <meta name="theme-color" content="#667eea">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="offline/icons/icon-192.png">
     <style>
         /* Modern, clean styling for the symptoms checker interface */
         * {
@@ -408,7 +411,13 @@
         </div>
     </div>
 
+    <!-- Offline engine: runs both models in the browser when the API can't be reached -->
+    <script src="offline/ort/ort.wasm.min.js"></script>
+    <script src="offline/engine.js"></script>
     <script>
+        // Folder holding the offline engine and models (relative to this page)
+        const OFFLINE_BASE = new URL('offline/', window.location.href);
+
         // Global variables for the symptoms checker application
         let currentMode = 'text';
         let isRecording = false;
@@ -451,13 +460,29 @@
             
             // Check online/offline status
             updateOnlineStatus();
-            window.addEventListener('online', updateOnlineStatus);
+            window.addEventListener('online', () => { detectApiBase().then(updateOnlineStatus); });
             window.addEventListener('offline', updateOnlineStatus);
             
             // Initialize Web Speech API if available
             initializeSpeechRecognition();
-            
+
+            // Store the page and models on the device for offline use
+            registerServiceWorker();
+
             console.log('✅ Symptoms Checker initialized successfully');
+        }
+
+        /**
+         * Register the service worker, which keeps a copy of the page and both
+         * models on the device so the app works without internet
+         */
+        function registerServiceWorker() {
+            if (!('serviceWorker' in navigator) || !window.location.protocol.startsWith('http')) {
+                return;
+            }
+            navigator.serviceWorker.register('/sw.js')
+                .then(() => console.log('📦 Offline support ready'))
+                .catch(error => console.warn('⚠️ Offline support unavailable:', error));
         }
 
         /**
@@ -510,7 +535,7 @@ console.log('⚠️ No API detected on ports 8000-8010');
          * Update online/offline status indicator
          */
         function updateOnlineStatus() {
-            if (apiBase) {
+            if (apiBase && navigator.onLine) {
                 updateApiStatus('🌐 Connected to API');
 } else {
                 const indicator = document.getElementById('statusIndicator');
@@ -582,7 +607,11 @@ console.log('⚠️ No API detected on ports 8000-8010');
                 
                 recognition.onerror = function(event) {
                     console.error('🎤 Voice recognition error:', event.error);
-                    updateVoiceStatus('error', `Voice recognition error: ${event.error}`);
+                    if (event.error === 'network' || !navigator.onLine) {
+                        updateVoiceStatus('error', 'Voice input needs internet. Offline, use the microphone key on your phone keyboard in Text mode.');
+                    } else {
+                        updateVoiceStatus('error', `Voice recognition error: ${event.error}`);
+                    }
                 };
                 
                 recognition.onend = function() {
@@ -678,16 +707,21 @@ alert('Please enter your symptoms');
             hideResults();
             
             try {
-                let response;
-                
+                let response = null;
+
                 if (navigator.onLine && apiBase) {
-                    // Online mode: Call cloud API
-                    response = await callCloudAPI(symptomsText, language);
-                } else {
-                    // Offline mode: Use rule-based prediction
+                    // Online mode: call the API (it also translates)
+                    try {
+                        response = await callCloudAPI(symptomsText, language);
+                    } catch (error) {
+                        console.warn('⚠️ API unreachable, using offline model:', error);
+                    }
+                }
+                if (!response) {
+                    // Offline mode: run the model on this device
                     response = await callOfflinePrediction(symptomsText, language);
                 }
-                
+
                 displayResults(response);
                 
             } catch (error) {
@@ -714,7 +748,20 @@ alert('Please enter your symptoms');
             hideResults();
 
             try {
-                displayResults(await callImageAPI(file, language));
+                let response = null;
+
+                if (navigator.onLine && apiBase) {
+                    try {
+                        response = await callImageAPI(file, language);
+                    } catch (error) {
+                        console.warn('⚠️ Image API failed, using offline model:', error);
+                    }
+                }
+                if (!response) {
+                    response = await callOfflineImagePrediction(file, language);
+                }
+
+                displayResults(response);
             } catch (error) {
                 console.error('Error analyzing image:', error);
                 showError(error.message);
@@ -796,50 +843,49 @@ alert('Please enter your symptoms');
         }
 
         /**
-         * Call offline rule-based prediction (stub implementation)
-         * @param {string} symptomsText - User's symptom description
+         * Run the text model on this device (same model and results as the API,
+         * but in English only: translation needs internet)
+         * @param {string} symptomsText - User's symptom description (English)
          * @param {string} language - Language code
-         * @returns {Object} Mock response
+         * @returns {Object} Response in the same format as the API
          */
         async function callOfflinePrediction(symptomsText, language) {
-            console.log('📱 Using offline prediction');
-            
-            // Simulate processing delay
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            
-            // Mock rule-based prediction
-            // In a real implementation, this would use a local rule-based model
-            const mockResponse = {
-                input_text: symptomsText,
-                input_text_user_lang: symptomsText,
-                symptoms: ['fever', 'headache'],
-                predictions: [
-                    {
-                        disease: 'Common Cold',
-                        prob: 0.75,
-                        severity: 'Medium',
-                        precautions: ['Rest well', 'Stay hydrated', 'Take over-the-counter medication'],
-                        symptom_descriptions: {
-                            'fever': 'Elevated body temperature',
-                            'headache': 'Pain in the head or neck area'
-                        }
-                    },
-                    {
-                        disease: 'Flu',
-                        prob: 0.60,
-                        severity: 'High',
-                        precautions: ['Rest', 'Stay hydrated', 'Consult a doctor'],
-                        symptom_descriptions: {
-                            'fever': 'High body temperature',
-                            'headache': 'Severe head pain'
-                        }
-                    }
-                ],
-                language: language,
-                display_text: `Based on your symptoms, you may have Common Cold (probability: 75%, severity: Medium).`
-            };
-            
-            return mockResponse;
+            console.log('📱 Using offline text model');
+            markOffline();
+            await OfflineEngine.loadTextModel(OFFLINE_BASE);
+            return addOfflineNote(OfflineEngine.predictText(symptomsText, language), language);
+        }
+
+        /**
+         * Run the image model on this device
+         * @param {File} file - Image chosen by the user
+         * @param {string} language - Language code
+         * @returns {Object} Response in the same format as the API
+         */
+        async function callOfflineImagePrediction(file, language) {
+            console.log('📱 Using offline image model');
+            markOffline();
+            await OfflineEngine.loadImageModel(OFFLINE_BASE);
+            return addOfflineNote(await OfflineEngine.predictImage(file, language), language);
+        }
+
+        /**
+         * Show that the app is working offline
+         */
+        function markOffline() {
+            const indicator = document.getElementById('statusIndicator');
+            indicator.textContent = '📱 Offline Mode (on-device model)';
+            indicator.className = 'status-indicator status-offline';
+        }
+
+        /**
+         * Offline results are in English; say so when another language was chosen
+         */
+        function addOfflineNote(response, language) {
+            if (language !== 'en') {
+                response.display_text += ' (Offline: results are shown in English. Translation needs internet.)';
+            }
+            return response;
         }
 
         /**

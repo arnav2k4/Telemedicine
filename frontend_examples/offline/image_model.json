@@ -1,0 +1,88 @@
+{
+  "image_size": 224,
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "classes": [
+    {
+      "class_name": "BA- cellulitis",
+      "disease": "cellulitis",
+      "cause": "Bacterial infection of the deeper skin layers (usually Streptococcus or Staphylococcus)",
+      "precautions": []
+    },
+    {
+      "class_name": "BA-impetigo",
+      "disease": "impetigo",
+      "cause": "Bacterial infection of the skin surface (Staphylococcus aureus or Streptococcus)",
+      "precautions": [
+        "soak affected area in warm water",
+        "use antibiotics",
+        "remove scabs with wet compressed cloth",
+        "consult doctor"
+      ]
+    },
+    {
+      "class_name": "FU-athlete-foot",
+      "disease": "athlete's foot",
+      "cause": "Fungal infection of the skin of the feet (dermatophyte fungi)",
+      "precautions": [
+        "bath twice",
+        "use detol or neem in bathing water",
+        "keep infected area dry",
+        "use clean cloths"
+      ]
+    },
+    {
+      "class_name": "FU-nail-fungus",
+      "disease": "nail fungus",
+      "cause": "Fungal infection of the nail (dermatophyte fungi)",
+      "precautions": [
+        "bath twice",
+        "use detol or neem in bathing water",
+        "keep infected area dry",
+        "use clean cloths"
+      ]
+    },
+    {
+      "class_name": "FU-ringworm",
+      "disease": "ringworm",
+      "cause": "Fungal infection of the skin (dermatophyte fungi)",
+      "precautions": [
+        "bath twice",
+        "use detol or neem in bathing water",
+        "keep infected area dry",
+        "use clean cloths"
+      ]
+    },
+    {
+      "class_name": "PA-cutaneous-larva-migrans",
+      "disease": "cutaneous larva migrans",
+      "cause": "Parasitic infection: hookworm larvae burrowing under the skin",
+      "precautions": []
+    },
+    {
+      "class_name": "VI-chickenpox",
+      "disease": "chicken pox",
+      "cause": "Viral infection (varicella-zoster virus)",
+      "precautions": [
+        "use neem in bathing",
+        "consume neem leaves",
+        "take vaccine",
+        "avoid public places"
+      ]
+    },
+    {
+      "class_name": "VI-shingles",
+      "disease": "shingles",
+      "cause": "Viral infection: reactivation of the varicella-zoster virus",
+      "precautions": []
+    }
+  ]
+}

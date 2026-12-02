@@ -24,6 +24,7 @@ curl -X POST "http://localhost:8000/predict" \
 
 import base64
 import json
+import mimetypes
 import joblib
 import numpy as np
 from pathlib import Path
@@ -31,7 +32,14 @@ from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+# File types used by the offline engine (Windows may not know them)
+mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("application/wasm", ".wasm")
+
+FRONTEND_DIR = Path(__file__).parent / "frontend_examples"
 
 # Import our custom modules
 from translator import translate_to_english, translate_from_english, detect_language
@@ -327,7 +335,32 @@ async def frontend_page():
     """
     Serve the symptom checker web page, so the page and API share one address.
     """
-    return FileResponse(Path(__file__).parent / "frontend_examples" / "index.html")
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    """
+    Service worker that stores the page and models on the phone for offline use.
+    Served from the root so it can control /app.
+    """
+    return FileResponse(
+        FRONTEND_DIR / "sw.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"}
+    )
+
+
+@app.get("/manifest.json")
+async def web_manifest():
+    """
+    Web app manifest, so the page can be installed on the home screen.
+    """
+    return FileResponse(FRONTEND_DIR / "manifest.json", media_type="application/manifest+json")
+
+
+# Offline engine, models and icons
+app.mount("/offline", StaticFiles(directory=FRONTEND_DIR / "offline"), name="offline")
 
 
 @app.get("/health")

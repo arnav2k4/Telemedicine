@@ -25,6 +25,9 @@ COPY . .
 # cannot be loaded on Linux, and this also matches the installed library versions
 RUN python train_model.py
 
+# Export the retrained text model for the offline (on-phone) page
+RUN python export_offline.py --text
+
 # Create non-root user for security
 RUN adduser --disabled-password --gecos '' appuser && \
     chown -R appuser:appuser /app
