@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 # Import our custom modules
@@ -314,10 +315,19 @@ async def root():
         "endpoints": {
             "predict": "/predict",
             "predict_image": "/predict-image",
+            "app": "/app",
             "docs": "/docs",
             "health": "/health"
         }
     }
+
+
+@app.get("/app")
+async def frontend_page():
+    """
+    Serve the symptom checker web page, so the page and API share one address.
+    """
+    return FileResponse(Path(__file__).parent / "frontend_examples" / "index.html")
 
 
 @app.get("/health")
